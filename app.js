@@ -36,8 +36,13 @@ function fmtWeight(g) {
   if (g >= 1000) return fmtG(g / 1000) + " kg";
   return fmtG(Math.round(g * 10) / 10) + " g";
 }
-function jeonText(g) {
+function jeonText(g, name) {
   if (!g) return "";
+  // 생강·대추·총백·교이는 전/푼 대신 세는 단위로 보여 준다
+  if (name === "생강") return (Math.round((g / 3) * 10) / 10) + "쪽";
+  if (name === "대추") return (Math.round((g / 3) * 10) / 10) + "매";
+  if (name === "총백") return (Math.round((g / 3) * 10) / 10) + "개";
+  if (name === "교이") return "1첩 " + fmtG(g) + "g";
   const bunTotal = Math.round(g / BUN);
   const jeon = Math.floor(bunTotal / 10);
   const bun = bunTotal % 10;
@@ -171,7 +176,7 @@ function renderDetail() {
       '<span class="u">g</span>' +
       '<button class="mini" data-act="inc" data-i="' + i + '" aria-label="늘리기">＋</button>' +
       '</div>' +
-      '<div class="jeon">' + jeonText(r.g) + '</div>' +
+      '<div class="jeon">' + jeonText(r.g, r.name) + '</div>' +
       '</td>' +
       '<td class="c-total">' + (r.removed ? "—" : fmtG(Math.round(total * 10) / 10) + " g") + '</td>' +
       '<td class="c-act"><button class="act ' + (r.removed ? "undo" : "") + '" data-act="toggle" data-i="' + i + '">' +
@@ -246,10 +251,6 @@ function renderDetail() {
 function bindDetail() {
   const el = $("#detail");
 
-  el.addEventListener("click", e => {
-    return; // placeholder (delegated below)
-  }, { once: true });
-
   const fav = $("#favBtn");
   if (fav) fav.onclick = () => {
     const n = state.cur.n, i = state.favs.indexOf(n);
@@ -267,7 +268,9 @@ function bindDetail() {
         r.g = Math.max(0, Math.round(((Number(r.g) || 0) + (act === "inc" ? step : -step)) * 100) / 100);
         renderDetail();
       } else if (act === "toggle") {
-        state.rows[i].removed = !state.rows[i].removed;
+        const row = state.rows[i];
+        if (row.added) { state.rows.splice(i, 1); }   // 더했던 약재는 去하면 목록에서 뺀다
+        else row.removed = !row.removed;
         renderDetail();
       } else if (act === "pack-dec" || act === "pack-inc") {
         state.packs = Math.min(200, Math.max(1, (Number(state.packs) || 1) + (act === "pack-inc" ? 1 : -1)));
@@ -414,7 +417,7 @@ function copySummary() {
   lines.push("[" + f.n + " " + f.h + " · " + t.packs + "첩]");
   (f.pos || "동의보감") && lines.push("출전: 동의보감 " + (f.pos || "") + (f.src ? " / 원방 " + f.src : ""));
   activeRows().forEach(r => {
-    lines.push(r.name + " " + fmtG(r.g) + "g(" + jeonText(r.g) + ") ×" + t.packs + " = " + fmtG(Math.round(r.g * t.packs * 10) / 10) + "g");
+    lines.push(r.name + " " + fmtG(r.g) + "g(" + jeonText(r.g, r.name) + ") ×" + t.packs + " = " + fmtG(Math.round(r.g * t.packs * 10) / 10) + "g");
   });
   lines.push("1첩 " + fmtG(t.per) + "g · 총 " + fmtG(t.all) + "g");
   const s = [].concat(ch.add, ch.chg, ch.rem, state.combined ? ["합방 " + state.combined.n] : []);
@@ -513,6 +516,13 @@ function init() {
   $("#overlay").onclick = e => { if (e.target.id === "overlay") closeOverlay(); };
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && !$("#overlay").hidden) closeOverlay();
+  });
+  document.addEventListener("click", e => {
+    if (!e.target.closest(".acbox")) {
+      const a = $("#addSuggest"), f = $("#formulaSuggest");
+      if (a) a.hidden = true;
+      if (f) f.hidden = true;
+    }
   });
 
   renderList();
