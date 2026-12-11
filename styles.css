@@ -129,6 +129,21 @@ main {
 .find { font-size: 12px; color: var(--muted); margin-top: 3px; }
 .flist .none { padding: 22px 14px; color: var(--muted); font-size: 13px; text-align: center; line-height: 1.7; }
 .flist .none span { font-size: 12px; opacity: .8; }
+.fcore {
+  display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 5px;
+  background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 600;
+  border: 1px solid #eadfc4; vertical-align: 1px;
+}
+.fvar {
+  display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 5px;
+  background: #eef2ee; color: var(--green-2); font-size: 10.5px; vertical-align: 1px;
+}
+.moreli { padding: 8px 6px 12px; list-style: none; }
+.morebtn {
+  width: 100%; padding: 10px; border: 1px dashed #d3ccb9; border-radius: 10px;
+  background: #fdfcf8; color: var(--green-2); font-size: 12.5px; font-family: var(--sans); cursor: pointer;
+}
+.morebtn:hover { background: var(--green-3); border-color: #cfe0d6; }
 
 /* ---------- detail ---------- */
 .main { padding: 18px 20px 22px; min-height: 480px; }
@@ -154,6 +169,46 @@ main {
   width: 40px; height: 40px; border-radius: 11px; cursor: pointer; flex: 0 0 auto;
 }
 .fav.on { color: var(--accent); border-color: #e6d6b2; background: var(--accent-soft); }
+.pill.core { background: var(--accent-soft); color: var(--accent); }
+.pill.lite { background: #f1efe6; color: #7c7a6b; font-weight: 500; }
+
+/* ---------- 변형(A·B·C) 탭 ---------- */
+.vtabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.vtabs .vlabel { font-size: 11.5px; color: var(--muted); margin-right: 2px; }
+.vtab {
+  border: 1px solid var(--line); background: #fff; color: var(--muted);
+  border-radius: 8px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; font-family: var(--sans);
+}
+.vtab:hover { border-color: var(--green-2); color: var(--green); }
+.vtab.on { background: var(--green); border-color: var(--green); color: #f6f1e4; font-weight: 600; }
+
+/* ---------- 병증 칩 ---------- */
+.dchips { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.dchip {
+  border: 1px solid #dbe6de; background: #fff; color: #2f4f45; border-radius: 999px;
+  padding: 2px 9px; font-size: 12px; cursor: pointer; font-family: var(--sans);
+}
+.dchip:hover { background: var(--green-3); border-color: #cfe0d6; }
+.dmore { font-size: 11.5px; color: var(--muted); align-self: center; }
+
+/* ---------- 참고값 안내 ---------- */
+.estnote {
+  margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; font-size: 12.2px; line-height: 1.6;
+  background: var(--accent-soft); border: 1px solid #eadfc4; color: #6d5a33;
+}
+.estnote b { color: #8a6d2f; }
+.esttag {
+  display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent-soft); border: 1px solid #eadfc4; color: var(--accent);
+  font-size: 10.5px; font-weight: 500; vertical-align: 2px;
+}
+.ktkp { color: var(--green-2); text-decoration: none; border-bottom: 1px solid #c9dcd1; }
+.ktkp:hover { color: var(--green); }
+.indbox .muted { color: var(--muted); }
+.noherb {
+  margin: 12px 0 0; padding: 14px; border-radius: 10px; font-size: 13px; line-height: 1.7;
+  background: #fbf9f2; border: 1px dashed var(--line); color: var(--muted);
+}
 
 .indbox {
   margin: 14px 0 6px; padding: 12px 14px; border-radius: 12px;
@@ -375,6 +430,7 @@ main {
 .s-herbs .hj { font-size: 10px; color: #8a8779; margin-left: 3px; }
 .s-change, .s-note { margin-top: 9px; font-size: 11.5px; border: 1px solid #ded9c9; border-radius: 6px; padding: 6px 9px; background: #fbfaf5; }
 .s-change b, .s-note b { color: #1d4a42; margin-right: 6px; }
+.s-herbs .s-none { text-align: center; color: #6d766f; padding: 10px 6px; font-size: 11px; }
 .s-sign { margin-top: 26px; font-size: 11px; color: #4a534d; text-align: right; letter-spacing: .02em; }
 
 /* ---------- responsive ---------- */

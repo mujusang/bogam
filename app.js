@@ -1,26 +1,106 @@
 /* ============================================================
    가온나래 동의보감 — 처방·약재 가감 워크벤치
+   · 원문·해석 완비 43방(FORMULAS) + 동의보감 출전 전수 4,679방(BOGAM)
    ============================================================ */
 "use strict";
 
 const JEON = 3.75;            // 1전 = 3.75g
 const BUN = 0.375;            // 1푼 = 0.375g
 const DEFAULT_PACKS = 20;
+const PAGE = 60;              // 목록 한 번에 그리는 건수
 const LS_FAV = "bogam.favs.v1";
 const LS_LAST = "bogam.last.v1";
 
 const HERB = {};
 HERBS.forEach(h => { HERB[h[0]] = { name: h[0], hanja: h[1], cat: h[2], dose: h[3] }; });
 
+/* ---------- 전수 데이터 → 처방군(이름 단위) ---------- */
+const BD = window.BOGAM || { h: [], d: [], f: [], count: 0 };
+const HERBD = BD.h.map(s => { const p = s.split("|"); return { n: p[0], h: p[1] || "" }; });
+const DIS = BD.d || [];
+
+/* 약재 한자 사전 (기존 191종 + 전수 데이터 1,100여 종) */
+const HANJA = {};
+HERBS.forEach(h => { HANJA[h[0]] = h[1]; });
+HERBD.forEach(x => { if (!HANJA[x.n]) HANJA[x.n] = x.h; });
+
+function formOf(name) {
+  const c = (name || "").slice(-1);
+  if (c === "탕") return "탕";
+  if (c === "산") return "산";
+  if (c === "환" || c === "원") return "환";
+  if (c === "고") return "고";
+  if (c === "단") return "단";
+  if (c === "음") return "음";
+  if (c === "전") return "전";
+  if (c === "주") return "주";
+  return "기타";
+}
+
+const GROUPS = [];
+const BY = Object.create(null);
+
+function groupFor(n, h) {
+  let g = BY[n];
+  if (!g) {
+    g = BY[n] = { n: n, h: h || "", recs: [], core: null, form: formOf(n), blob: "", hcount: 0, dcount: 0 };
+    GROUPS.push(g);
+  }
+  if (!g.h && h) g.h = h;
+  return g;
+}
+
+(BD.f || []).forEach(r => {
+  const g = groupFor(r[1], r[2]);
+  g.recs.push({
+    id: r[0], v: r[3] || "", books: r[4] || "",
+    herbs: r[5].map(p => ({ n: HERBD[p[0]].n, h: HERBD[p[0]].h, g: p[1] })),
+    dis: r[6].map(i => DIS[i])
+  });
+});
+FORMULAS.forEach(f => { const g = groupFor(f.n, f.h); g.core = f; });
+
+/* 검색용 색인 */
+GROUPS.forEach(g => {
+  const bag = [];
+  bag.push(g.n, g.h);
+  const seenH = Object.create(null);
+  let hc = 0, dc = 0;
+  g.recs.forEach(r => {
+    r.herbs.forEach(x => {
+      if (!seenH[x.n]) { seenH[x.n] = 1; hc++; bag.push(x.n, x.h); }
+    });
+    r.dis.forEach(d => { bag.push(d); dc++; });
+    if (r.books) bag.push(r.books);
+  });
+  if (g.core) {
+    bag.push(g.core.pos || "", g.core.src || "", g.core.ind || "", g.core.use || "",
+      (g.core.tags || []).join(""), g.core.originalText || "", g.core.translation || "");
+    hc = Math.max(hc, g.core.herbs.length);
+  }
+  g.hcount = hc;
+  g.dcount = g.recs.length ? dc / g.recs.length : 0;
+  g.blob = bag.join(" ").replace(/\s+/g, "").toLowerCase();
+});
+GROUPS.sort((a, b) => a.n.localeCompare(b.n, "ko"));
+
+const TOTAL_RECORDS = (BD.f || []).length;
+const CORE_COUNT = GROUPS.filter(g => g.core).length;
+const FORM_COUNT = GROUPS.reduce((m, g) => { m[g.form] = (m[g.form] || 0) + 1; return m; }, {});
+
+/* ---------- 상태 ---------- */
 const state = {
   q: "",
   filter: "all",
   favOnly: false,
   favs: loadFavs(),
-  cur: null,          // formula object
-  rows: [],           // 작업 중 약재
+  group: null,        // 현재 처방군
+  vi: -1,             // -1 = 원문 정본(core), 0.. = KTKP 변형
+  rows: [],
   packs: DEFAULT_PACKS,
-  combined: null      // 합방한 처방 객체
+  combined: null,
+  shown: PAGE,
+  matches: []
 };
 
 /* ---------- helpers ---------- */
@@ -38,7 +118,6 @@ function fmtWeight(g) {
 }
 function jeonText(g, name) {
   if (!g) return "";
-  // 생강·대추·총백·교이는 전/푼 대신 세는 단위로 보여 준다
   if (name === "생강") return (Math.round((g / 3) * 10) / 10) + "쪽";
   if (name === "대추") return (Math.round((g / 3) * 10) / 10) + "매";
   if (name === "총백") return (Math.round((g / 3) * 10) / 10) + "개";
@@ -51,7 +130,7 @@ function jeonText(g, name) {
   if (bun > 0) return bun + "푼";
   return "0";
 }
-function hanjaOf(name) { return (HERB[name] || {}).hanja || ""; }
+function hanjaOf(name) { return HANJA[name] || ""; }
 function loadFavs() { try { return JSON.parse(localStorage.getItem(LS_FAV) || "[]"); } catch (e) { return []; } }
 function saveFavs() { try { localStorage.setItem(LS_FAV, JSON.stringify(state.favs)); } catch (e) {} }
 function toast(msg) {
@@ -60,66 +139,108 @@ function toast(msg) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove("show"), 1900);
 }
-
-/* ---------- 목록 ---------- */
-function matches(f, q) {
-  if (!q) return true;
-  const s = q.replace(/\s+/g, "").toLowerCase();
-  const bag = [f.n, f.h, f.pos || "", f.src || "", f.ind || "", f.use || "", (f.tags || []).join("")]
-    .concat(f.herbs.map(h => h[0]))
-    .concat(f.herbs.map(h => hanjaOf(h[0])))
-    .join("").replace(/\s+/g, "").toLowerCase();
-  return bag.indexOf(s) >= 0;
-}
-
-function renderList() {
-  const list = $("#list");
-  const q = state.q.trim();
-  let arr = FORMULAS.filter(f => matches(f, q));
-  if (state.filter !== "all") {
-    arr = arr.filter(f => {
-      const p = f.pos || "";
-      if (state.filter === "else") return !p;
-      return p.indexOf(state.filter) === 0;
-    });
-  }
-  if (state.favOnly) arr = arr.filter(f => state.favs.indexOf(f.n) >= 0);
-
-  $("#listMeta").textContent = (q ? "검색 " : "전체 ") + arr.length + "방";
-  if (!arr.length) {
-    list.innerHTML = '<li class="none">해당하는 처방이 없습니다.<br><span>약재 이름으로도 찾을 수 있습니다.</span></li>';
-    return;
-  }
-  list.innerHTML = arr.map(f => {
-    const fav = state.favs.indexOf(f.n) >= 0;
-    const active = state.cur && state.cur.n === f.n ? " active" : "";
-    return '<li class="fitem' + active + '" data-name="' + esc(f.n) + '">' +
-      '<div class="ftop"><span class="fn">' + esc(f.n) + '</span><span class="fh">' + esc(f.h) + '</span>' +
-      (fav ? '<span class="fstar">★</span>' : '') + '</div>' +
-      '<div class="fsub">' + (f.pos ? esc(f.pos) : (f.out ? "동의보감 외" : "동의보감 수록")) +
-      ' · ' + f.herbs.length + '味</div>' +
-      '<div class="find">' + esc(shorten(f.ind, 34)) + '</div>' +
-      '</li>';
-  }).join("");
-}
 function shorten(s, n) { s = s || ""; return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
+/* ---------- 현재 보기 ---------- */
+function currentRec() {
+  const g = state.group;
+  if (!g) return null;
+  if (state.vi < 0) return null;
+  return g.recs[state.vi] || null;
+}
+function variLabel(r) { return r.v ? r.v : "기본"; }
+function variantList() {
+  const g = state.group;
+  if (!g) return [];
+  const out = [];
+  if (g.core) out.push(-1);
+  g.recs.forEach((r, i) => out.push(i));
+  return out;
+}
+function ktkpUrl(id) { return "https://koreantk.com/ktkp2014/prescription/prescription-view.view?preCd=" + encodeURIComponent(id) + "&tempLang=ko"; }
+
+/* ---------- 목록 ---------- */
+function matches(g, q) {
+  if (!q) return true;
+  return g.blob.indexOf(q.replace(/\s+/g, "").toLowerCase()) >= 0;
+}
+
+function computeMatches() {
+  const q = state.q.trim();
+  let arr = GROUPS.filter(g => matches(g, q));
+  if (state.filter === "core") arr = arr.filter(g => !!g.core);
+  else if (state.filter === "고단") arr = arr.filter(g => g.form === "고" || g.form === "단");
+  else if (state.filter !== "all") arr = arr.filter(g => g.form === state.filter);
+  if (state.favOnly) arr = arr.filter(g => state.favs.indexOf(g.n) >= 0);
+  return arr;
+}
+
+function itemHtml(g) {
+  const fav = state.favs.indexOf(g.n) >= 0;
+  const active = state.group && state.group.n === g.n ? " active" : "";
+  const varBadge = g.recs.length > 1 ? '<span class="fvar">' + g.recs.length + "종</span>" : "";
+  const badge = g.core ? '<span class="fcore">주요</span>' : "";
+  let sub = g.core ? (g.core.pos || "동의보감") : "동의보감 " + g.form;
+  if (!g.core && g.recs[0] && g.recs[0].books) sub += " · " + g.recs[0].books.split(",")[0];
+  const ind = g.core ? g.core.ind : (g.recs[0] && g.recs[0].dis.length ? g.recs[0].dis.slice(0, 3).join(" · ") : "구성 정보 없음");
+  return '<li class="fitem' + active + '" data-name="' + esc(g.n) + '">' +
+    '<div class="ftop"><span class="fn">' + esc(g.n) + '</span><span class="fh">' + esc(g.h) + '</span>' +
+    (fav ? '<span class="fstar">★</span>' : '') + '</div>' +
+    '<div class="fsub">' + badge + esc(sub) + ' · ' + g.hcount + '味' + varBadge + '</div>' +
+    '<div class="find">' + esc(shorten(ind, 34)) + '</div>' +
+    '</li>';
+}
+
+function renderList(resetPage) {
+  if (resetPage) state.shown = PAGE;
+  state.matches = computeMatches();
+  const list = $("#list");
+  const arr = state.matches;
+  const metaEl = $("#listMeta");
+  metaEl.textContent = (state.q.trim() ? "검색 " : "전체 ") + arr.length.toLocaleString() + "방";
+  metaEl.title = "이름 단위 처방 수입니다(A·B·C 변형은 한 건으로 묶음). 변형 포함 " + TOTAL_RECORDS.toLocaleString() + "건";
+  if (!arr.length) {
+    list.innerHTML = '<li class="none">해당하는 처방이 없습니다.<br><span>처방명·병증·약재 이름으로도 찾습니다.</span></li>';
+    return;
+  }
+  const slice = arr.slice(0, state.shown);
+  let html = slice.map(itemHtml).join("");
+  if (arr.length > slice.length) {
+    html += '<li class="moreli"><button id="moreBtn" class="morebtn">' +
+      (arr.length - slice.length).toLocaleString() + '방 더 보기</button></li>';
+  }
+  list.innerHTML = html;
+  const mb = $("#moreBtn");
+  if (mb) mb.onclick = () => { state.shown += PAGE * 2; renderList(false); };
+}
+
 /* ---------- 처방 선택 ---------- */
-function selectFormula(name) {
-  const f = FORMULAS.find(x => x.n === name);
-  if (!f) return;
-  state.cur = f;
+function selectGroup(name, vi) {
+  const g = BY[name];
+  if (!g) return;
+  state.group = g;
   state.combined = null;
-  state.rows = f.herbs.map(([n, g]) => ({
-    name: n, g: g, base: g, removed: false, added: false, merged: false
-  }));
-  renderList();
+  // 기본 보기: 원문 정본이 있으면 정본, 없으면 첫 변형
+  state.vi = (typeof vi === "number") ? vi : (g.core ? -1 : 0);
+  loadRows();
+  renderList(false);
   renderDetail();
-  if (window.innerWidth < 900) {
+  if (window.innerWidth < 860) {
     const d = $("#detail");
     if (d) d.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   try { localStorage.setItem(LS_LAST, name); } catch (e) {}
+}
+
+function loadRows() {
+  const g = state.group;
+  if (!g) { state.rows = []; return; }
+  if (state.vi < 0 && g.core) {
+    state.rows = g.core.herbs.map(([n, gm]) => ({ name: n, hj: hanjaOf(n), g: gm, base: gm, removed: false, added: false, merged: false }));
+  } else {
+    const r = g.recs[state.vi];
+    state.rows = (r ? r.herbs : []).map(x => ({ name: x.n, hj: x.h || hanjaOf(x.n), g: x.g, base: x.g, removed: false, added: false, merged: false }));
+  }
 }
 
 /* ---------- 상세 ---------- */
@@ -142,21 +263,50 @@ function changeList() {
   return { add: add, rem: rem, chg: chg };
 }
 
+function disChips(rec, limit) {
+  if (!rec || !rec.dis.length) return "";
+  const shown = rec.dis.slice(0, limit || 10);
+  let html = '<div class="dchips">' + shown.map(d => {
+    const kr = d.split("(")[0];
+    return '<button class="dchip" data-dis="' + esc(kr) + '">' + esc(d) + '</button>';
+  }).join("") + (rec.dis.length > shown.length ? '<span class="dmore">외 ' + (rec.dis.length - shown.length) + '개</span>' : "") + '</div>';
+  return html;
+}
+
 function renderDetail() {
-  const f = state.cur;
+  const g = state.group;
   const el = $("#detail");
-  if (!f) {
+  if (!g) {
     el.innerHTML = '<div class="empty"><div class="emark">東醫寶鑑</div>' +
       '<h2>처방을 선택하세요</h2><p>왼쪽에서 처방명·병증·약재로 검색하면 처방이 열립니다.<br>' +
-      '약재를 빼거나 더하고, 용량을 조절하면 첩수에 맞춰 조제지까지 바로 정리됩니다.</p></div>';
+      '동의보감 출전 ' + TOTAL_RECORDS.toLocaleString() + '방을 모두 담았고, 그중 ' + CORE_COUNT + '방은 원문·해석과 정밀 용량이 함께 있습니다.</p></div>';
     return;
   }
+  const rec = currentRec();
+  const core = g.core;
+  const isCore = state.vi < 0 && !!core;
   const t = totals();
-  const fav = state.favs.indexOf(f.n) >= 0;
-  const srcLine = f.src ? "원방 " + f.src : (f.out ? "동의보감 미수록" : "");
+  const fav = state.favs.indexOf(g.n) >= 0;
+  const variants = variantList();
+  const est = !isCore;
 
+  /* 변형 탭 */
+  let tabs = "";
+  if (variants.length > 1) {
+    tabs = '<div class="vtabs"><span class="vlabel">보기</span>' + variants.map(vi => {
+      const label = vi < 0 ? "원문 정본" : ("KTKP " + (g.recs[vi].v || "기본"));
+      const on = vi === state.vi ? " on" : "";
+      return '<button class="vtab' + on + '" data-vi="' + vi + '">' + esc(label) + '</button>';
+    }).join("") + '</div>';
+  }
+
+  const srcLine = isCore
+    ? (core.src ? "원방 " + core.src : "")
+    : (rec && rec.books ? "원방 " + rec.books.replace(/,/g, " · ") : "");
+  const posLine = isCore ? (core.pos || "") : "";
+
+  /* 약재 표 */
   let rowsHtml = state.rows.map((r, i) => {
-    const hj = hanjaOf(r.name);
     const cls = ["hrow"];
     if (r.removed) cls.push("removed");
     if (r.added) cls.push("added");
@@ -164,7 +314,7 @@ function renderDetail() {
     const total = (Number(r.g) || 0) * t.packs;
     return '<tr class="' + cls.join(" ") + '" data-i="' + i + '">' +
       '<td class="c-name"><span class="hn">' + esc(r.name) + '</span>' +
-      (hj ? '<span class="hj">' + esc(hj) + '</span>' : '') +
+      (r.hj ? '<span class="hj">' + esc(r.hj) + '</span>' : '') +
       (r.added ? '<span class="tag add">加</span>' : '') +
       (r.merged ? '<span class="tag merge">合</span>' : '') +
       '</td>' +
@@ -187,32 +337,47 @@ function renderDetail() {
   const summaryItems = [].concat(ch.add, ch.chg, ch.rem, state.combined ? ["합방 " + state.combined.n] : []);
   const hasChange = summaryItems.length > 0;
 
+  const indBox = isCore
+    ? '<div class="indbox"><div><b>주치</b><span>' + esc(core.ind) + '</span></div>' +
+      (core.use ? '<div><b>임상 활용</b><span>' + esc(core.use) + '</span></div>' : '') +
+      (core.rel ? '<div><b>방의 관계</b><span>' + esc(core.rel) + '</span></div>' : '') +
+      (rec ? '<div><b>병증</b><span>' + disChips(rec, 10) + '</span></div>' : '') +
+      '</div>'
+    : '<div class="indbox">' +
+      (rec && rec.dis.length
+        ? '<div><b>주치병증</b><span>' + disChips(rec, 12) + '</span></div>'
+        : '<div><b>주치</b><span class="muted">병증 정보가 등록되지 않은 처방입니다.</span></div>') +
+      '<div><b>출전</b><span>『동의보감』(1613)' + (srcLine ? " · " + esc(srcLine) : "") + '</span></div>' +
+      (rec ? '<div><b>처방코드</b><span>KTKP ' + esc(rec.id) + ' · <a class="ktkp" href="' + ktkpUrl(rec.id) + '" target="_blank" rel="noopener">원문·용량 보기 ↗</a></span></div>' : '') +
+      '</div>';
+
   el.innerHTML =
     '<div class="dhead">' +
-      '<div class="dtitle"><h2>' + esc(f.n) + ' <span class="hanja">' + esc(f.h) + '</span></h2>' +
-      '<div class="meta"><span class="pill">' + esc(f.pos || (f.out ? "동의보감 외" : "동의보감")) + '</span>' + esc(srcLine) + '</div></div>' +
+      '<div class="dtitle"><h2>' + esc(g.n) + ' <span class="hanja">' + esc(g.h) + '</span></h2>' +
+      '<div class="meta">' + (isCore ? '<span class="pill core">주요 상용방 · 원문 완비</span>' : '<span class="pill">동의보감 ' + esc(g.form) + '</span>') +
+      (posLine ? '<span class="pill lite">' + esc(posLine) + '</span>' : '') + esc(srcLine) + '</div></div>' +
       '<button class="fav' + (fav ? " on" : "") + '" id="favBtn" title="즐겨찾기">★</button>' +
     '</div>' +
-    '<div class="indbox"><div><b>주치</b><span>' + esc(f.ind) + '</span></div>' +
-      (f.use ? '<div><b>임상 활용</b><span>' + esc(f.use) + '</span></div>' : '') +
-      (f.rel ? '<div><b>방의 관계</b><span>' + esc(f.rel) + '</span></div>' : '') +
-    '</div>' +
+    tabs +
+    indBox +
 
-    (f.originalText ?
+    (isCore && core.originalText ?
       '<div class="origin">' +
         '<div class="ohead"><h3>원전 원문<em>原文</em></h3>' +
-          (f.source ? '<span class="osrc">' + esc(f.source) + '</span>' : '') + '</div>' +
+          (core.source ? '<span class="osrc">' + esc(core.source) + '</span>' : '') + '</div>' +
         '<div class="ogrid">' +
-          '<div class="otext">' + esc(f.originalText) + '</div>' +
-          (f.translation ? '<div class="otrans"><span class="olabel">해석</span>' + esc(f.translation) + '</div>' : '') +
+          '<div class="otext">' + esc(core.originalText) + '</div>' +
+          (core.translation ? '<div class="otrans"><span class="olabel">해석</span>' + esc(core.translation) + '</div>' : '') +
         '</div>' +
-        (f.srcNote ? '<p class="onote">' + esc(f.srcNote) + '</p>' : '') +
+        (core.srcNote ? '<p class="onote">' + esc(core.srcNote) + '</p>' : '') +
       '</div>'
       : '') +
 
+    (est && state.rows.length ? '<p class="estnote">이 처방의 구성 약재와 분량은 공공데이터에 용량이 없어 <b>본초별 상용 1첩량으로 채운 참고값</b>입니다. 조제 전 KTKP 원문에서 분량과 조제법을 확인하세요.</p>' : '') +
+
     '<div class="wb">' +
       '<div class="wbhead">' +
-        '<h3>약재 <span class="cnt">' + activeRows().length + '味</span></h3>' +
+        '<h3>약재 <span class="cnt">' + (state.rows.length ? activeRows().length + '味' : '미등록') + '</span>' + (est && state.rows.length ? '<span class="esttag">분량 참고값</span>' : '') + '</h3>' +
         '<div class="packs">' +
           '<label for="packs">첩수</label>' +
           '<button class="mini" data-act="pack-dec">－</button>' +
@@ -221,8 +386,10 @@ function renderDetail() {
           '<div class="quick">' + [10, 20, 30, 40].map(p => '<button data-act="pack-set" data-p="' + p + '"' + (p === t.packs ? ' class="on"' : '') + '>' + p + '</button>').join("") + '</div>' +
         '</div>' +
       '</div>' +
-      '<table class="htable"><thead><tr><th class="c-name">약재</th><th class="c-dose">1첩 용량</th><th class="c-total">' + t.packs + '첩 총량</th><th class="c-act">가감</th></tr></thead>' +
-      '<tbody>' + rowsHtml + '</tbody></table>' +
+      (state.rows.length
+        ? '<table class="htable"><thead><tr><th class="c-name">약재</th><th class="c-dose">1첩 용량</th><th class="c-total">' + t.packs + '첩 총량</th><th class="c-act">가감</th></tr></thead>' +
+          '<tbody>' + rowsHtml + '</tbody></table>'
+        : '<p class="noherb">이 처방은 공공데이터에 구성 약재가 등록되어 있지 않습니다. 아래 <b>약재 더하기</b>로 직접 구성하거나 KTKP 원문을 확인하세요.</p>') +
 
       '<div class="addline">' +
         '<span class="addlabel">약재 더하기</span>' +
@@ -233,7 +400,7 @@ function renderDetail() {
 
       '<div class="addline">' +
         '<span class="addlabel">합방</span>' +
-        '<div class="acbox"><input id="addFormula" type="text" placeholder="더할 처방 (예: 이진탕)" autocomplete="off">' +
+        '<div class="acbox"><input id="addFormula" type="text" placeholder="더할 처방 (예: 이진탕, 사물탕)" autocomplete="off">' +
         '<div class="suggest" id="formulaSuggest" hidden></div></div>' +
         (state.combined ? '<span class="combined">' + esc(state.combined.n) + ' 합방됨 <button class="linkbtn" id="uncombine">해제</button></span>' : '<span class="hint">중복 약재는 많은 쪽 용량</span>') +
       '</div>' +
@@ -243,7 +410,7 @@ function renderDetail() {
       '<div class="sumhead"><b>가감 요약</b>' + (hasChange ? '<button class="linkbtn" id="copyBtn">요약 복사</button>' : '') + '</div>' +
       (hasChange ? '<p>' + summaryItems.map(s => '<span class="sitem">' + esc(s) + '</span>').join(" ") + '</p>'
         : '<p class="muted">원방 그대로입니다. 약재를 去하거나 ＋로 용량을 조절해 보세요.</p>') +
-      (f.note ? '<div class="noteline">' + esc(f.note) + '</div>' : '') +
+      ((isCore && core.note) ? '<div class="noteline">' + esc(core.note) + '</div>' : '') +
     '</div>' +
 
     '<div class="calc">' +
@@ -253,7 +420,8 @@ function renderDetail() {
       '<button class="primary" id="printBtn">조제지 미리보기 · 인쇄</button>' +
     '</div>' +
 
-    '<p class="foot">용량은 1첩 기준이며 1전=3.75g으로 환산해 표기했습니다. 원전·처방집 대조와 환자 상태에 따른 가감은 원장의 판단으로 정하십시오.</p>';
+    '<p class="foot">용량은 1첩 기준이며 1전=3.75g으로 환산해 표기했습니다.' + ((est && state.rows.length) ? ' 이 처방의 분량은 본초 상용량으로 채운 참고값입니다.' : '') +
+    ' 원전·KTKP 대조와 환자 상태에 따른 가감은 원장의 판단으로 정하십시오.</p>';
 
   bindDetail();
 }
@@ -264,10 +432,32 @@ function bindDetail() {
 
   const fav = $("#favBtn");
   if (fav) fav.onclick = () => {
-    const n = state.cur.n, i = state.favs.indexOf(n);
+    const n = state.group.n, i = state.favs.indexOf(n);
     if (i >= 0) state.favs.splice(i, 1); else state.favs.push(n);
-    saveFavs(); renderList(); renderDetail(); toast(i >= 0 ? "즐겨찾기에서 뺐습니다" : "즐겨찾기에 담았습니다");
+    saveFavs(); renderList(false); renderDetail(); toast(i >= 0 ? "즐겨찾기에서 뺐습니다" : "즐겨찾기에 담았습니다");
   };
+
+  $$(".vtab", el).forEach(b => {
+    b.onclick = () => {
+      state.vi = Number(b.dataset.vi);
+      state.combined = null;
+      loadRows();
+      renderDetail();
+      if (window.innerWidth < 860) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
+
+  $$(".dchip", el).forEach(b => {
+    b.onclick = () => {
+      const q = b.dataset.dis;
+      $("#q").value = q;
+      state.q = q;
+      renderList(true);
+      const side = $(".side");
+      if (side && window.innerWidth < 860) side.scrollIntoView({ behavior: "smooth", block: "start" });
+      toast("「" + q + "」 병증 처방을 찾았습니다");
+    };
+  });
 
   $$("[data-act]", el).forEach(b => {
     b.onclick = () => {
@@ -280,7 +470,7 @@ function bindDetail() {
         renderDetail();
       } else if (act === "toggle") {
         const row = state.rows[i];
-        if (row.added) { state.rows.splice(i, 1); }   // 더했던 약재는 去하면 목록에서 뺀다
+        if (row.added) { state.rows.splice(i, 1); }
         else row.removed = !row.removed;
         renderDetail();
       } else if (act === "pack-dec" || act === "pack-inc") {
@@ -315,13 +505,13 @@ function bindDetail() {
 
   const reset = $("#resetBtn");
   if (reset) reset.onclick = () => {
-    state.rows = state.cur.herbs.map(([n, g]) => ({ name: n, g: g, base: g, removed: false, added: false, merged: false }));
+    loadRows();
     state.combined = null;
     renderDetail(); toast("원방으로 되돌렸습니다");
   };
 
   const unc = $("#uncombine");
-  if (unc) unc.onclick = () => { /* 해제: 합방으로 더해진 약재 제거 */ 
+  if (unc) unc.onclick = () => {
     state.rows = state.rows.filter(r => !(r.added && r.merged));
     state.rows.forEach(r => r.merged = false);
     state.combined = null;
@@ -338,17 +528,27 @@ function bindDetail() {
   if (pb) pb.onclick = openPrint;
 }
 
-/* ---------- 약재 추가 ---------- */
+/* ---------- 약재 추가 (기존 191종 + 전수 약재) ---------- */
+function herbPool() {
+  const pool = HERBS.map(h => ({ n: h[0], h: h[1], cat: h[2], dose: h[3] }));
+  const known = {};
+  pool.forEach(p => { known[p.n] = 1; });
+  HERBD.forEach(x => { if (!known[x.n]) { known[x.n] = 1; pool.push({ n: x.n, h: x.h, cat: "수록 본초", dose: 3.75 }); } });
+  return pool;
+}
+let POOL = null;
+
 function setupAddHerb() {
   const input = $("#addHerb"), box = $("#addSuggest");
   if (!input) return;
+  if (!POOL) POOL = herbPool();
   const show = () => {
     const q = input.value.trim();
     if (!q) { box.hidden = true; return; }
     const ql = q.toLowerCase();
-    const hit = HERBS.filter(h => (h[0] + h[1] + h[2]).toLowerCase().indexOf(ql) >= 0).slice(0, 8);
+    const hit = POOL.filter(h => (h.n + h.h + h.cat).toLowerCase().indexOf(ql) >= 0).slice(0, 8);
     if (!hit.length) { box.innerHTML = '<div class="sitem none">없는 본초입니다</div>'; box.hidden = false; return; }
-    box.innerHTML = hit.map(h => '<div class="sitem" data-herb="' + esc(h[0]) + '"><b>' + esc(h[0]) + '</b><span>' + esc(h[1]) + '</span><em>' + esc(h[2]) + ' · 기본 ' + fmtG(h[3]) + 'g</em></div>').join("");
+    box.innerHTML = hit.map(h => '<div class="sitem" data-herb="' + esc(h.n) + '"><b>' + esc(h.n) + '</b><span>' + esc(h.h) + '</span><em>' + esc(h.cat) + ' · 기본 ' + fmtG(h.dose) + 'g</em></div>').join("");
     box.hidden = false;
   };
   input.oninput = show;
@@ -365,29 +565,39 @@ function setupAddHerb() {
   };
 }
 function addHerb(name) {
-  const info = HERB[name];
-  const dose = info ? info.dose : 4;
+  let dose = 4;
+  let hj = hanjaOf(name);
+  if (HERB[name]) dose = HERB[name].dose;
+  else {
+    const p = (POOL || []).find(x => x.n === name);
+    if (p) dose = p.dose;
+  }
   const exist = state.rows.find(r => r.name === name && !r.removed);
   if (exist) { toast("이미 들어 있는 약재입니다"); return; }
   const removedOne = state.rows.find(r => r.name === name && r.removed);
   if (removedOne) { removedOne.removed = false; removedOne.g = dose; }
-  else state.rows.push({ name: name, g: dose, base: dose, added: true, removed: false, merged: false });
+  else state.rows.push({ name: name, hj: hj, g: dose, base: dose, added: true, removed: false, merged: false });
   renderDetail();
   toast("加 " + name + " " + fmtG(dose) + "g");
 }
 
-/* ---------- 합방 ---------- */
+/* ---------- 합방 (처방군 기준) ---------- */
 function setupCombine() {
   const input = $("#addFormula"), box = $("#formulaSuggest");
   if (!input) return;
+  const cur = state.group ? state.group.n : "";
   const show = () => {
     const q = input.value.trim();
     if (!q) { box.hidden = true; return; }
     const ql = q.replace(/\s+/g, "").toLowerCase();
-    const hit = FORMULAS.filter(f => f.n !== state.cur.n &&
-      (f.n + f.h).replace(/\s+/g, "").toLowerCase().indexOf(ql) >= 0).slice(0, 8);
+    const hit = [];
+    for (let i = 0; i < GROUPS.length && hit.length < 8; i++) {
+      const g = GROUPS[i];
+      if (g.n === cur) continue;
+      if ((g.n + g.h).replace(/\s+/g, "").toLowerCase().indexOf(ql) >= 0 && g.recs.length + (g.core ? 1 : 0)) hit.push(g);
+    }
     if (!hit.length) { box.innerHTML = '<div class="sitem none">없는 처방입니다</div>'; box.hidden = false; return; }
-    box.innerHTML = hit.map(f => '<div class="sitem" data-formula="' + esc(f.n) + '"><b>' + esc(f.n) + '</b><span>' + esc(f.h) + '</span><em>' + f.herbs.length + '味</em></div>').join("");
+    box.innerHTML = hit.map(g => '<div class="sitem" data-formula="' + esc(g.n) + '"><b>' + esc(g.n) + '</b><span>' + esc(g.h) + '</span><em>' + g.hcount + '味' + (g.core ? ' · 주요' : '') + '</em></div>').join("");
     box.hidden = false;
   };
   input.oninput = show;
@@ -395,7 +605,7 @@ function setupCombine() {
   input.onkeydown = ev => {
     if (ev.key === "Enter") {
       const first = box.querySelector("[data-formula]");
-      if (first) combine(first.dataset.formula);
+      if (first) { combine(first.dataset.formula); }
     } else if (ev.key === "Escape") { box.hidden = true; }
   };
   box.onclick = ev => {
@@ -404,33 +614,37 @@ function setupCombine() {
   };
 }
 function combine(name) {
-  const f = FORMULAS.find(x => x.n === name);
-  if (!f) return;
+  const g = BY[name];
+  if (!g) return;
+  const ref = g.core ? g.core.herbs : (g.recs[0] ? g.recs[0].herbs.map(x => [x.n, x.g]) : []);
+  if (!ref.length) { toast(g.n + "은 구성 약재가 없어 합방할 수 없습니다"); return; }
   let mergedCount = 0;
-  f.herbs.forEach(([n, g]) => {
+  ref.forEach(([n, gm]) => {
     const row = state.rows.find(r => r.name === n && !r.removed);
     if (row) {
-      if (g > Number(row.g)) row.g = g;
+      if (gm > Number(row.g)) row.g = gm;
       row.merged = true; mergedCount++;
     } else {
-      state.rows.push({ name: n, g: g, base: g, added: true, merged: true, removed: false });
+      state.rows.push({ name: n, hj: hanjaOf(n), g: gm, base: gm, added: true, merged: true, removed: false });
     }
   });
-  state.combined = f;
+  state.combined = { n: g.n };
   renderDetail();
-  toast(f.n + " 합방 · 중복 " + mergedCount + "味");
+  toast(g.n + " 합방 · 중복 " + mergedCount + "味");
 }
 
 /* ---------- 요약 복사 ---------- */
 function copySummary() {
-  const f = state.cur, t = totals(), ch = changeList();
+  const g = state.group, t = totals(), ch = changeList();
+  const isCore = state.vi < 0 && g.core;
   const lines = [];
-  lines.push("[" + f.n + " " + f.h + " · " + t.packs + "첩]");
-  (f.pos || "동의보감") && lines.push("출전: 동의보감 " + (f.pos || "") + (f.src ? " / 원방 " + f.src : ""));
+  lines.push("[" + g.n + " " + g.h + (state.vi >= 0 ? " " + variLabel(g.recs[state.vi]) : "") + " · " + t.packs + "첩]");
+  lines.push("출전: 동의보감" + (isCore ? " " + (g.core.pos || "") + (g.core.src ? " / 원방 " + g.core.src : "") : ""));
   activeRows().forEach(r => {
     lines.push(r.name + " " + fmtG(r.g) + "g(" + jeonText(r.g, r.name) + ") ×" + t.packs + " = " + fmtG(Math.round(r.g * t.packs * 10) / 10) + "g");
   });
   lines.push("1첩 " + fmtG(t.per) + "g · 총 " + fmtG(t.all) + "g");
+  if (!isCore) lines.push("※ 분량은 본초 상용량 기준 참고값 — 원문 확인");
   const s = [].concat(ch.add, ch.chg, ch.rem, state.combined ? ["합방 " + state.combined.n] : []);
   if (s.length) lines.push("가감: " + s.join(" / "));
   const text = lines.join("\n");
@@ -449,27 +663,36 @@ function fallbackCopy(text, done) {
 
 /* ---------- 조제지 ---------- */
 function openPrint() {
-  const f = state.cur, t = totals(), ch = changeList();
+  const g = state.group, t = totals(), ch = changeList();
+  const isCore = state.vi < 0 && g.core;
+  const rec = currentRec();
   const s = [].concat(ch.add, ch.chg, ch.rem);
   const rows = activeRows();
   const today = new Date();
   const dstr = today.getFullYear() + "년 " + (today.getMonth() + 1) + "월 " + today.getDate() + "일";
+  const vtag = state.vi >= 0 ? " " + variLabel(g.recs[state.vi]) : "";
+  const srcText = isCore
+    ? ("『동의보감』" + (g.core.pos ? " " + g.core.pos : "") + (g.core.src ? " · 원방 " + g.core.src : ""))
+    : ("『동의보감』(1613)" + (rec && rec.books ? " · 원방 " + rec.books.replace(/,/g, " · ") : "") + (rec ? " · KTKP " + rec.id : ""));
+  const indText = isCore ? g.core.ind : (rec && rec.dis.length ? rec.dis.slice(0, 4).join(" · ") : "");
 
   const html =
     '<div class="sheet" id="sheet">' +
       '<div class="s-head"><div class="s-clinic">한약 조제지</div>' +
       '<div class="s-brand">가온나래 동의보감</div></div>' +
       '<table class="s-info">' +
-      '<tr><th>처방</th><td class="wide">' + esc(f.n) + ' <span class="hj">' + esc(f.h) + '</span></td><th>첩수</th><td>' + t.packs + '첩</td></tr>' +
-      '<tr><th>출전</th><td colspan="3">' + esc(("『동의보감』" + (f.pos ? " " + f.pos : "") + (f.src ? " · 원방 " + f.src : ""))) + '</td></tr>' +
-      '<tr><th>주치</th><td colspan="3" class="small">' + esc(f.ind) + '</td></tr>' +
+      '<tr><th>처방</th><td class="wide">' + esc(g.n + vtag) + ' <span class="hj">' + esc(g.h) + '</span></td><th>첩수</th><td>' + t.packs + '첩</td></tr>' +
+      '<tr><th>출전</th><td colspan="3">' + esc(srcText) + '</td></tr>' +
+      (indText ? '<tr><th>주치</th><td colspan="3" class="small">' + esc(indText) + '</td></tr>' : '') +
       '<tr><th>환자</th><td></td><th>조제일</th><td>' + dstr + '</td></tr>' +
       '</table>' +
       '<table class="s-herbs"><thead><tr><th>약재</th><th>1첩</th><th>' + t.packs + '첩 총량</th></tr></thead><tbody>' +
-      rows.map(r => '<tr><td>' + esc(r.name) + ' <span class="hj">' + esc(hanjaOf(r.name)) + '</span></td><td class="num">' + fmtG(r.g) + ' g</td><td class="num">' + fmtG(Math.round(r.g * t.packs * 10) / 10) + ' g</td></tr>').join("") +
+      (rows.length ? rows.map(r => '<tr><td>' + esc(r.name) + ' <span class="hj">' + esc(r.hj || hanjaOf(r.name)) + '</span></td><td class="num">' + fmtG(r.g) + ' g</td><td class="num">' + fmtG(Math.round(r.g * t.packs * 10) / 10) + ' g</td></tr>').join("")
+        : '<tr><td colspan="3" class="s-none">구성 약재가 공공데이터에 등록되지 않은 처방입니다. KTKP 원문을 확인해 직접 적으십시오.</td></tr>') +
       '</tbody><tfoot><tr><td>합계</td><td class="num">' + fmtG(t.per) + ' g</td><td class="num">' + fmtG(t.all) + ' g</td></tr></tfoot></table>' +
       (s.length ? '<div class="s-change"><b>가감</b> ' + esc(s.join(" · ")) + '</div>' : '') +
-      (f.note ? '<div class="s-note"><b>복용·조제</b> ' + esc(f.note) + '</div>' : '') +
+      ((isCore && g.core.note) ? '<div class="s-note"><b>복용·조제</b> ' + esc(g.core.note) + '</div>' : '') +
+      (!isCore && rows.length ? '<div class="s-note"><b>분량</b> 본초별 상용 1첩량으로 채운 참고값입니다. 조제 전 KTKP 원문의 분량·조제법을 확인하십시오.</div>' : '') +
       '<div class="s-sign">조제자 ______________　　확인 ______________</div>' +
     '</div>';
 
@@ -488,12 +711,20 @@ function closeOverlay() {
 
 /* ---------- 초기화 ---------- */
 function init() {
-  $("#statFormulas").textContent = FORMULAS.length;
+  $("#statFormulas").textContent = TOTAL_RECORDS.toLocaleString();
   $("#statHerbs").textContent = HERBS.length;
+  const coreStat = $("#statCore");
+  if (coreStat) coreStat.textContent = CORE_COUNT;
 
   const filters = [
-    ["all", "전체"], ["잡병편", "잡병편"], ["내경편", "내경편"], ["외형편", "외형편"], ["else", "후세방"]
-  ];
+    ["all", "전체"],
+    ["core", "주요 상용방"],
+    ["탕", "탕"],
+    ["산", "산"],
+    ["환", "환"],
+    ["고단", "고·단"],
+    ["기타", "기타"]
+  ].filter(([k]) => k === "all" || k === "core" || k === "고단" || FORM_COUNT[k]);
   $("#filters").innerHTML = filters.map(([k, label]) =>
     '<button class="chip' + (k === "all" ? " on" : "") + '" data-filter="' + k + '">' + label + '</button>').join("");
   $("#filters").onclick = e => {
@@ -501,27 +732,27 @@ function init() {
     if (!b) return;
     state.filter = b.dataset.filter;
     $$("#filters .chip").forEach(c => c.classList.toggle("on", c === b));
-    renderList();
+    renderList(true);
   };
 
   const q = $("#q");
   let timer;
   q.oninput = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { state.q = q.value; renderList(); }, 120);
+    timer = setTimeout(() => { state.q = q.value; renderList(true); }, 120);
   };
-  q.onkeydown = e => { if (e.key === "Escape") { q.value = ""; state.q = ""; renderList(); } };
-  $("#qClear").onclick = () => { q.value = ""; state.q = ""; renderList(); q.focus(); };
+  q.onkeydown = e => { if (e.key === "Escape") { q.value = ""; state.q = ""; renderList(true); } };
+  $("#qClear").onclick = () => { q.value = ""; state.q = ""; renderList(true); q.focus(); };
 
   $("#list").onclick = e => {
     const li = e.target.closest(".fitem");
-    if (li) selectFormula(li.dataset.name);
+    if (li) selectGroup(li.dataset.name);
   };
 
   $("#favOnly").onclick = () => {
     state.favOnly = !state.favOnly;
     $("#favOnly").classList.toggle("on", state.favOnly);
-    renderList();
+    renderList(true);
   };
 
   $("#overlay").onclick = e => { if (e.target.id === "overlay") closeOverlay(); };
@@ -536,12 +767,12 @@ function init() {
     }
   });
 
-  renderList();
+  renderList(true);
   let last = null;
   try { last = localStorage.getItem(LS_LAST); } catch (e) {}
-  const start = (last && FORMULAS.find(f => f.n === last)) ? last : "보중익기탕";
-  selectFormula(start);
-  renderDetail();
+  const start = (last && BY[last]) ? last : "보중익기탕";
+  if (BY[start]) selectGroup(start);
+  else renderDetail();
 }
 
 document.addEventListener("DOMContentLoaded", init);
