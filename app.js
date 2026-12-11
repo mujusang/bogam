@@ -153,8 +153,7 @@ function renderDetail() {
   }
   const t = totals();
   const fav = state.favs.indexOf(f.n) >= 0;
-  const srcLine = "『동의보감』" + (f.pos ? " " + f.pos : (f.out ? "" : " 수록")) +
-    (f.src ? " · 원방 " + f.src : "");
+  const srcLine = f.src ? "원방 " + f.src : (f.out ? "동의보감 미수록" : "");
 
   let rowsHtml = state.rows.map((r, i) => {
     const hj = hanjaOf(r.name);
