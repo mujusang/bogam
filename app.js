@@ -186,7 +186,7 @@ function itemHtml(g) {
   return '<li class="fitem' + active + '" data-name="' + esc(g.n) + '">' +
     '<div class="ftop"><span class="fn">' + esc(g.n) + '</span><span class="fh">' + esc(g.h) + '</span>' +
     (fav ? '<span class="fstar">★</span>' : '') + '</div>' +
-    '<div class="fsub">' + badge + esc(sub) + ' · ' + g.hcount + '味' + varBadge + '</div>' +
+    '<div class="fsub">' + badge + esc(sub) + ' · ' + (g.hcount ? g.hcount + '味' : '구성 미등록') + varBadge + '</div>' +
     '<div class="find">' + esc(shorten(ind, 34)) + '</div>' +
     '</li>';
 }
@@ -638,7 +638,7 @@ function copySummary() {
   const g = state.group, t = totals(), ch = changeList();
   const isCore = state.vi < 0 && g.core;
   const lines = [];
-  lines.push("[" + g.n + " " + g.h + (state.vi >= 0 ? " " + variLabel(g.recs[state.vi]) : "") + " · " + t.packs + "첩]");
+  lines.push("[" + g.n + " " + g.h + ((state.vi >= 0 && g.recs.length > 1) ? " " + variLabel(g.recs[state.vi]) : "") + " · " + t.packs + "첩]");
   lines.push("출전: 동의보감" + (isCore ? " " + (g.core.pos || "") + (g.core.src ? " / 원방 " + g.core.src : "") : ""));
   activeRows().forEach(r => {
     lines.push(r.name + " " + fmtG(r.g) + "g(" + jeonText(r.g, r.name) + ") ×" + t.packs + " = " + fmtG(Math.round(r.g * t.packs * 10) / 10) + "g");
@@ -670,7 +670,7 @@ function openPrint() {
   const rows = activeRows();
   const today = new Date();
   const dstr = today.getFullYear() + "년 " + (today.getMonth() + 1) + "월 " + today.getDate() + "일";
-  const vtag = state.vi >= 0 ? " " + variLabel(g.recs[state.vi]) : "";
+  const vtag = (state.vi >= 0 && g.recs.length > 1) ? " " + variLabel(g.recs[state.vi]) : "";
   const srcText = isCore
     ? ("『동의보감』" + (g.core.pos ? " " + g.core.pos : "") + (g.core.src ? " · 원방 " + g.core.src : ""))
     : ("『동의보감』(1613)" + (rec && rec.books ? " · 원방 " + rec.books.replace(/,/g, " · ") : "") + (rec ? " · KTKP " + rec.id : ""));
