@@ -199,6 +199,18 @@ function renderDetail() {
       (f.rel ? '<div><b>방의 관계</b><span>' + esc(f.rel) + '</span></div>' : '') +
     '</div>' +
 
+    (f.originalText ?
+      '<div class="origin">' +
+        '<div class="ohead"><h3>원전 원문<em>原文</em></h3>' +
+          (f.source ? '<span class="osrc">' + esc(f.source) + '</span>' : '') + '</div>' +
+        '<div class="ogrid">' +
+          '<div class="otext">' + esc(f.originalText) + '</div>' +
+          (f.translation ? '<div class="otrans"><span class="olabel">해석</span>' + esc(f.translation) + '</div>' : '') +
+        '</div>' +
+        (f.srcNote ? '<p class="onote">' + esc(f.srcNote) + '</p>' : '') +
+      '</div>'
+      : '') +
+
     '<div class="wb">' +
       '<div class="wbhead">' +
         '<h3>약재 <span class="cnt">' + activeRows().length + '味</span></h3>' +
