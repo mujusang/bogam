@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>가온나래 동의보감 — 처방·약재 가감 워크벤치</title>
+<meta name="description" content="동의보감 임상 다빈도 처방을 검색하고, 약재를 加·去하며 용량과 첩수를 조절해 조제지까지 한 화면에서 정리하는 한의학 임상 도구.">
+<meta name="theme-color" content="#1d4a42">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4a42'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23f3ead6' font-family='serif'%3E本%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">本</span>
+    <div class="brandtext">
+      <h1>가온나래 동의보감</h1>
+      <p>처방 · 약재 가감 워크벤치</p>
+    </div>
+  </div>
+  <div class="topstat">
+    <strong id="statFormulas">42</strong>방<span class="dot">·</span><strong id="statHerbs">130</strong>종 본초
+    <span class="badge">1차 시안</span>
+  </div>
+</header>
+
+<main>
+  <aside class="panel side">
+    <div class="searchrow">
+      <input id="q" type="search" placeholder="처방·병증·약재 검색" autocomplete="off" aria-label="검색">
+      <button id="qClear" class="ghost" title="지우기" aria-label="지우기">✕</button>
+    </div>
+    <div class="chips" id="filters"></div>
+    <div class="listhead">
+      <span id="listMeta">전체</span>
+      <button id="favOnly" class="linkbtn">★ 즐겨찾기</button>
+    </div>
+    <ul id="list" class="flist"></ul>
+  </aside>
+
+  <section class="panel main" id="detail"></section>
+</main>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="overlay-inner">
+    <div id="sheetWrap"></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="herbs.js"></script>
+<script src="formulas.js"></script>
+<script src="formulas2.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
